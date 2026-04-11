@@ -7,11 +7,13 @@ export const MESSAGE_TYPES = {
   SERVER_ERROR: 'server.error',
   VIDEO_FRAME: 'video.frame',
   AUDIO_CHUNK: 'audio.chunk',
+  COACHING_AUDIO: 'coaching.audio',
 }
 
 export const MEDIA_FORMATS = {
   VIDEO_FRAME: 'image/jpeg',
   AUDIO_PCM16: 'pcm16le',
+  AUDIO_MPEG: 'audio/mpeg',
 }
 
 export const DEFAULT_SESSION_CONFIG = {

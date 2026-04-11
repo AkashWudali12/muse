@@ -32,6 +32,16 @@ const POSE_CONNECTIONS: [number, number][] = [
 
 const MIN_CONFIDENCE = 0.3;
 
+let latestAnnotatedFrame: Buffer | null = null;
+
+export function getLatestAnnotatedFrame(): Buffer | null {
+  return latestAnnotatedFrame;
+}
+
+export function clearLatestAnnotatedFrame(): void {
+  latestAnnotatedFrame = null;
+}
+
 let detector: poseDetection.PoseDetector | null = null;
 let detectorReady = false;
 
@@ -122,6 +132,8 @@ export async function processVideoFrame(
       ])
       .jpeg({ quality: 80 })
       .toBuffer();
+
+    latestAnnotatedFrame = composited;
 
     return {
       header,

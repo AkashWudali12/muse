@@ -1,6 +1,7 @@
 import type { RawData } from "ws";
 import {
   DEFAULT_SESSION_CONFIG,
+  MEDIA_FORMATS,
   MESSAGE_TYPES,
   createServerError,
   createServerReady,
@@ -11,7 +12,7 @@ import {
   stringifyMessage,
 } from "../../shared/protocol.js";
 
-export { DEFAULT_SESSION_CONFIG, MESSAGE_TYPES, encodeBinaryPacket, stringifyMessage };
+export { DEFAULT_SESSION_CONFIG, MEDIA_FORMATS, MESSAGE_TYPES, encodeBinaryPacket, stringifyMessage };
 
 export function readClientMessage(rawValue: RawData) {
   return parseMessage(rawValue);

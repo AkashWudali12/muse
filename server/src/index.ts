@@ -1,3 +1,4 @@
+import "./env.js";
 import { WebSocketServer } from "ws";
 import {
   DEFAULT_SESSION_CONFIG,
@@ -9,6 +10,7 @@ import {
   readBinaryClientMessage,
   readClientMessage,
 } from "./protocol.js";
+import { startCoachingLoop, stopCoachingLoop } from "./processors/coachingProcessor.js";
 import { processAudioChunk } from "./processors/audioProcessor.js";
 import { processVideoFrame } from "./processors/videoProcessor.js";
 
@@ -111,6 +113,10 @@ wss.on("connection", (socket) => {
           socket.send(
             buildSessionAck(sessionId, activeSessionConfig, true)
           );
+
+          startCoachingLoop(sessionId, (data, options) => {
+            socket.send(data, options);
+          });
           break;
         }
 
@@ -120,6 +126,7 @@ wss.on("connection", (socket) => {
             return;
           }
 
+          stopCoachingLoop();
           socket.send(buildSessionAck(activeSessionId, DEFAULT_SESSION_CONFIG, false));
           activeSessionId = null;
           activeSessionConfig = DEFAULT_SESSION_CONFIG;
@@ -139,6 +146,7 @@ wss.on("connection", (socket) => {
   });
 
   socket.on("close", () => {
+    stopCoachingLoop();
     activeSessionId = null;
     activeSessionConfig = DEFAULT_SESSION_CONFIG;
     videoFramesReceived = 0;
