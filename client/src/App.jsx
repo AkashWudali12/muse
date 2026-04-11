@@ -1,0 +1,289 @@
+import { useEffect, useRef, useState } from 'react'
+import './App.css'
+import {
+  DEFAULT_SESSION_CONFIG,
+  MESSAGE_TYPES,
+} from '../../shared/protocol.js'
+import { createMediaCaptureSession } from './lib/mediaCapture.js'
+import { createStreamClient, DEFAULT_SERVER_URL } from './lib/streamClient.js'
+
+function App() {
+  const clientRef = useRef(null)
+  const mediaCaptureRef = useRef(null)
+  const previewVideoRef = useRef(null)
+  const outputFrameUrlRef = useRef(null)
+  const [connectionState, setConnectionState] = useState('disconnected')
+  const [sessionState, setSessionState] = useState('idle')
+  const [activeSessionId, setActiveSessionId] = useState(null)
+  const [, setCaptureState] = useState('idle')
+  const [outputFrameUrl, setOutputFrameUrl] = useState(null)
+  const [, setEventLog] = useState([])
+  const [connectionHint, setConnectionHint] = useState('Ready to connect to the WebSocket server.')
+
+  function resetOutputPreview() {
+    if (outputFrameUrlRef.current) {
+      URL.revokeObjectURL(outputFrameUrlRef.current)
+      outputFrameUrlRef.current = null
+    }
+
+    setOutputFrameUrl(null)
+  }
+
+  function addEventLogEntry(title, detail) {
+    setEventLog((currentLog) => {
+      const nextEntry = {
+        id: `${Date.now()}-${currentLog.length}`,
+        title,
+        detail,
+      }
+
+      return [nextEntry, ...currentLog].slice(0, 8)
+    })
+  }
+
+  useEffect(() => {
+    const mediaCapture = createMediaCaptureSession({
+      getVideoElement: () => previewVideoRef.current,
+      onVideoPacket: (header, payload) => {
+        clientRef.current?.sendMediaPacket(header, payload)
+      },
+      onAudioPacket: (header, payload) => {
+        clientRef.current?.sendMediaPacket(header, payload)
+      },
+      onStats: () => {},
+      onError: (error) => {
+        const detail = error instanceof Error ? error.message : 'Unable to capture media.'
+        setCaptureState('error')
+        setConnectionHint(detail)
+        addEventLogEntry('Capture error', detail)
+      },
+    })
+
+    const streamClient = createStreamClient({
+      onOpen: () => {
+        setConnectionState('connected')
+        setConnectionHint('WebSocket connection is open.')
+        addEventLogEntry('Socket open', 'Connected to the WebSocket server.')
+      },
+      onClose: ({ code, reason, wasManualDisconnect }) => {
+        const likelyServerMissing = !wasManualDisconnect && code === 1006
+
+        setConnectionState(likelyServerMissing ? 'failed' : 'disconnected')
+        setSessionState('idle')
+        setActiveSessionId(null)
+        setCaptureState('idle')
+        resetOutputPreview()
+        void mediaCapture.stop()
+
+        if (wasManualDisconnect) {
+          setConnectionHint('Disconnected from the WebSocket server.')
+          addEventLogEntry('Socket closed', 'Connection closed by the client.')
+          return
+        }
+
+        if (likelyServerMissing) {
+          setConnectionHint('Server unreachable at ws://localhost:8080. Start it with npm run dev:server.')
+          addEventLogEntry(
+            'Connection failed',
+            'The browser could not reach the WebSocket server at ws://localhost:8080.'
+          )
+          return
+        }
+
+        setConnectionHint(
+          reason
+            ? `Socket closed: ${reason}`
+            : `Socket closed by the server with code ${code}.`
+        )
+        addEventLogEntry('Socket closed', `Connection closed with code ${code}.`)
+      },
+      onMessage: (message) => {
+        if (message.type === MESSAGE_TYPES.SERVER_READY) {
+          setConnectionHint('Server handshake complete. Ready to start a session.')
+          addEventLogEntry(
+            'Server ready',
+            `Protocol v${message.protocolVersion} with formats ${message.supportedFormats.join(', ')}.`
+          )
+          return
+        }
+
+        if (message.type === MESSAGE_TYPES.SESSION_ACK) {
+          setSessionState(message.sessionActive ? 'active' : 'idle')
+          setActiveSessionId(message.sessionActive ? message.sessionId : null)
+          setConnectionHint(
+            message.sessionActive
+              ? `Session ${message.sessionId} is active.`
+              : 'Session stopped. Connection remains open.'
+          )
+          addEventLogEntry(
+            message.sessionActive ? 'Session started' : 'Session stopped',
+            `${message.sessionId} acknowledged by the server.`
+          )
+
+          if (message.sessionActive) {
+            setCaptureState('starting')
+            resetOutputPreview()
+
+            void mediaCapture
+              .start(message.sessionId, message.config ?? DEFAULT_SESSION_CONFIG)
+              .then(() => {
+                setCaptureState('capturing')
+                addEventLogEntry(
+                  'Capture started',
+                  'Webcam and microphone are streaming video.frame and audio.chunk packets.'
+                )
+              })
+              .catch((error) => {
+                const detail =
+                  error instanceof Error ? error.message : 'Unable to start webcam and microphone capture.'
+                setCaptureState('error')
+                setConnectionHint(detail)
+                addEventLogEntry('Capture error', detail)
+              })
+          } else {
+            setCaptureState('idle')
+            resetOutputPreview()
+            void mediaCapture.stop()
+          }
+
+          return
+        }
+
+        if (message.type === MESSAGE_TYPES.SERVER_ERROR) {
+          setConnectionHint(`Server error: ${message.message}`)
+          addEventLogEntry('Server error', message.message)
+          return
+        }
+
+        addEventLogEntry('Message', JSON.stringify(message))
+      },
+      onBinaryMessage: ({ header, payload }) => {
+        if (header.type === MESSAGE_TYPES.VIDEO_FRAME) {
+          const frameUrl = URL.createObjectURL(new Blob([payload], { type: header.format }))
+
+          if (outputFrameUrlRef.current) {
+            URL.revokeObjectURL(outputFrameUrlRef.current)
+          }
+
+          outputFrameUrlRef.current = frameUrl
+          setOutputFrameUrl(frameUrl)
+          return
+        }
+
+        if (header.type === MESSAGE_TYPES.AUDIO_CHUNK) {
+          addEventLogEntry('Audio output stub', 'Received audio output packet, but playback is still disabled.')
+          return
+        }
+
+        addEventLogEntry('Binary message', JSON.stringify(header))
+      },
+      onError: () => {
+        setConnectionHint('WebSocket error while connecting. Check that the server is running on port 8080.')
+        addEventLogEntry(
+          'Socket error',
+          'The browser reported a WebSocket error. Check that the server is running.'
+        )
+      },
+    })
+
+    clientRef.current = streamClient
+    mediaCaptureRef.current = mediaCapture
+
+    return () => {
+      void mediaCapture.stop()
+      streamClient.disconnect()
+      resetOutputPreview()
+      mediaCaptureRef.current = null
+      clientRef.current = null
+    }
+  }, [])
+
+  function handleConnect() {
+    setConnectionState('connecting')
+    setConnectionHint('Attempting to connect to ws://localhost:8080...')
+    clientRef.current?.connect()
+  }
+
+  function handleDisconnect() {
+    clientRef.current?.disconnect()
+  }
+
+  function handleStartSession() {
+    try {
+      const message = clientRef.current?.startSession(DEFAULT_SESSION_CONFIG)
+      if (message) {
+        setSessionState('starting')
+        setCaptureState('requesting')
+        addEventLogEntry('Session request', `Requested ${message.sessionId}.`)
+      }
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Unable to start session.'
+      addEventLogEntry('Client error', detail)
+    }
+  }
+
+  function handleStopSession() {
+    const message = clientRef.current?.stopSession(activeSessionId)
+
+    if (message) {
+      setCaptureState('stopping')
+      addEventLogEntry('Stop request', `Requested stop for ${message.sessionId}.`)
+    }
+  }
+
+  return (
+    <main className="app-shell">
+      <section className="viewer-card">
+        <div className="viewer-header">
+          <div>
+            <p className="eyebrow">Step 6</p>
+            <h1>Processed Output</h1>
+          </div>
+
+          <div className="action-row">
+            <button
+              type="button"
+              onClick={handleConnect}
+              disabled={!['disconnected', 'failed'].includes(connectionState)}
+            >
+              Connect
+            </button>
+            <button
+              type="button"
+              onClick={handleStartSession}
+              disabled={connectionState !== 'connected' || sessionState !== 'idle'}
+            >
+              Start
+            </button>
+            <button
+              type="button"
+              onClick={handleStopSession}
+              disabled={sessionState !== 'active'}
+            >
+              Stop
+            </button>
+            <button type="button" onClick={handleDisconnect} disabled={connectionState === 'disconnected'}>
+              Disconnect
+            </button>
+          </div>
+        </div>
+
+        <p className={`connection-hint connection-hint--${connectionState}`}>
+          {connectionHint}
+        </p>
+
+        <div className="preview-shell preview-shell--large">
+          {outputFrameUrl ? (
+            <img src={outputFrameUrl} alt="Processed output frame" className="preview-video" />
+          ) : (
+            <div className="preview-empty">Processed video output will appear here.</div>
+          )}
+        </div>
+
+        <video ref={previewVideoRef} className="hidden-capture-video" autoPlay muted playsInline />
+      </section>
+    </main>
+  )
+}
+
+export default App
