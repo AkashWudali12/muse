@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "tsc -p tsconfig.json"
+    "build": "tsc -p tsconfig.json",
+    "download-movenet": "node scripts/download-movenet.mjs"
   },
   "dependencies": {
     "dotenv": "^16.4.7",

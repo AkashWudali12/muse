@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import './App.css'
 import {
   DEFAULT_SESSION_CONFIG,
+  MEDIA_FORMATS,
   MESSAGE_TYPES,
 } from '../../shared/protocol.js'
+import { createCoachingAudioQueue } from './lib/coachingAudioQueue.js'
 import { createMediaCaptureSession } from './lib/mediaCapture.js'
 import { createStreamClient, DEFAULT_SERVER_URL } from './lib/streamClient.js'
 
@@ -17,6 +19,7 @@ function App() {
   const [activeSessionId, setActiveSessionId] = useState(null)
   const [, setCaptureState] = useState('idle')
   const [outputFrameUrl, setOutputFrameUrl] = useState(null)
+  const [coachingCaption, setCoachingCaption] = useState(null)
   const [, setEventLog] = useState([])
   const [connectionHint, setConnectionHint] = useState('Ready to connect to the WebSocket server.')
 
@@ -42,6 +45,11 @@ function App() {
   }
 
   useEffect(() => {
+    const coachingAudio = createCoachingAudioQueue({
+      onCaption: (text) => {
+        setCoachingCaption(text || null)
+      },
+    })
     const mediaCapture = createMediaCaptureSession({
       getVideoElement: () => previewVideoRef.current,
       onVideoPacket: (header, payload) => {
@@ -73,6 +81,7 @@ function App() {
         setActiveSessionId(null)
         setCaptureState('idle')
         resetOutputPreview()
+        coachingAudio.clear()
         void mediaCapture.stop()
 
         if (wasManualDisconnect) {
@@ -123,6 +132,7 @@ function App() {
           if (message.sessionActive) {
             setCaptureState('starting')
             resetOutputPreview()
+            coachingAudio.clear()
 
             void mediaCapture
               .start(message.sessionId, message.config ?? DEFAULT_SESSION_CONFIG)
@@ -143,6 +153,7 @@ function App() {
           } else {
             setCaptureState('idle')
             resetOutputPreview()
+            coachingAudio.clear()
             void mediaCapture.stop()
           }
 
@@ -175,6 +186,16 @@ function App() {
           return
         }
 
+        if (header.type === MESSAGE_TYPES.COACHING_AUDIO) {
+          if (header.format !== MEDIA_FORMATS.AUDIO_MPEG) {
+            addEventLogEntry('Coaching audio', `Unexpected format: ${header.format}`)
+            return
+          }
+
+          coachingAudio.enqueue(payload, header.message)
+          return
+        }
+
         addEventLogEntry('Binary message', JSON.stringify(header))
       },
       onError: () => {
@@ -193,10 +214,23 @@ function App() {
       void mediaCapture.stop()
       streamClient.disconnect()
       resetOutputPreview()
+      coachingAudio.clear()
       mediaCaptureRef.current = null
       clientRef.current = null
     }
   }, [])
+
+  useEffect(() => {
+    if (!coachingCaption) {
+      return undefined
+    }
+
+    const id = window.setTimeout(() => {
+      setCoachingCaption(null)
+    }, 18000)
+
+    return () => window.clearTimeout(id)
+  }, [coachingCaption])
 
   function handleConnect() {
     setConnectionState('connecting')
@@ -236,7 +270,7 @@ function App() {
       <section className="viewer-card">
         <div className="viewer-header">
           <div>
-            <p className="eyebrow">Step 6</p>
+            <p className="eyebrow">Live</p>
             <h1>Processed Output</h1>
           </div>
 
@@ -278,6 +312,11 @@ function App() {
           ) : (
             <div className="preview-empty">Processed video output will appear here.</div>
           )}
+          {coachingCaption ? (
+            <div className="coaching-caption" role="status" aria-live="polite">
+              {coachingCaption}
+            </div>
+          ) : null}
         </div>
 
         <video ref={previewVideoRef} className="hidden-capture-video" autoPlay muted playsInline />

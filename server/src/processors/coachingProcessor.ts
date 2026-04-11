@@ -6,14 +6,20 @@ type SendFn = (data: Uint8Array, options: { binary: true }) => void;
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 const OPENAI_TTS_URL = "https://api.openai.com/v1/audio/speech";
 
-const SYSTEM_PROMPT = `You are a real-time pose coaching assistant. You receive a single video frame with a skeleton overlay drawn on the person's body.
+const SYSTEM_PROMPT = `You are a real-time violin coaching assistant. You receive a single video frame with a skeleton overlay on the player.
+
+Focus your analysis on setup and movement that matter for violin playing, when visible:
+- Head, neck, and chin: excess tension, jaw jutting, or collapsed posture toward the instrument.
+- Shoulders: uneven height, raised bow shoulder, hunching.
+- Arms and hands: bow arm elbow height or wrist collapse, left arm elbow position, excessive tension.
+- Torso and base: slouching, swaying off balance, locked knees if the full body is in frame.
 
 Your job:
-- Analyze the person's posture and body position in the frame.
 - Decide whether to give brief, actionable feedback or stay silent.
-- Only give feedback when something is clearly improvable (e.g. slouching, uneven shoulders, locked knees, poor alignment).
-- Keep feedback to one short sentence, spoken aloud as friendly coaching advice.
-- Set action to "silent" when no correction is needed, or "feedback" with a message when it is.`;
+- Only speak up when something is clearly improvable from this single frame; do not invent an instrument or bow if you cannot see them.
+- Keep feedback to one short sentence, friendly and spoken aloud like a teacher at a lesson.
+- Prefer violin-specific language (e.g. bow arm, violin shoulder, contact point) when it fits what you see.
+- Set action to "silent" when no correction is needed or the pose is unclear, or "feedback" with a message when it is.`;
 
 type CoachingResponse =
   | { action: "silent"; message: null }
@@ -33,7 +39,7 @@ const COACHING_SCHEMA = {
       message: {
         type: ["string", "null"],
         description:
-          "One-sentence coaching advice when action is feedback, null when silent.",
+          "One-sentence violin coaching advice when action is feedback, null when silent.",
       },
     },
     required: ["action", "message"],
@@ -77,7 +83,7 @@ async function callLLM(frameBase64: string): Promise<CoachingResponse> {
             },
             {
               type: "text",
-              text: "Analyze this pose frame.",
+              text: "Analyze this frame for violin playing posture and setup.",
             },
           ],
         },

@@ -1,6 +1,12 @@
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import * as tf from "@tensorflow/tfjs-node";
 import * as poseDetection from "@tensorflow-models/pose-detection";
 import sharp from "sharp";
+
+const MODEL_DIR = join(dirname(fileURLToPath(import.meta.url)), "../../models/movenet-lightning");
+const MOVENET_MODEL_JSON = join(MODEL_DIR, "model.json");
 
 type PacketHeader = {
   type: string;
@@ -50,10 +56,19 @@ async function getDetector(): Promise<poseDetection.PoseDetector> {
     return detector;
   }
 
+  if (!existsSync(MOVENET_MODEL_JSON)) {
+    throw new Error(
+      `MoveNet model missing at ${MOVENET_MODEL_JSON}. Run: npm run download-movenet (from server/)`
+    );
+  }
+
+  const modelUrl = pathToFileURL(MOVENET_MODEL_JSON).href;
+
   detector = await poseDetection.createDetector(
     poseDetection.SupportedModels.MoveNet,
     {
       modelType: poseDetection.movenet.modelType.SINGLEPOSE_LIGHTNING,
+      modelUrl,
     }
   );
   detectorReady = true;
