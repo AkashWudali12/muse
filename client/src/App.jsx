@@ -9,16 +9,11 @@ import { createCoachingAudioQueue } from './lib/coachingAudioQueue.js'
 import { createMediaCaptureSession } from './lib/mediaCapture.js'
 import { createStreamClient, DEFAULT_SERVER_URL } from './lib/streamClient.js'
 
-const DEFAULT_UPLOAD_URL = `${DEFAULT_SERVER_URL.replace(/^ws/, 'http')}/api/upload-video`
-
 function App() {
   const clientRef = useRef(null)
   const mediaCaptureRef = useRef(null)
   const previewVideoRef = useRef(null)
   const outputFrameUrlRef = useRef(null)
-  const pendingSessionStartRef = useRef(false)
-  const uploadStateRef = useRef('idle')
-
   const [connectionState, setConnectionState] = useState('disconnected')
   const [sessionState, setSessionState] = useState('idle')
   const [activeSessionId, setActiveSessionId] = useState(null)
@@ -26,18 +21,7 @@ function App() {
   const [outputFrameUrl, setOutputFrameUrl] = useState(null)
   const [coachingCaption, setCoachingCaption] = useState(null)
   const [, setEventLog] = useState([])
-  const [connectionHint, setConnectionHint] = useState(
-    'Upload a performance video to extract pose vectors before starting a live session.'
-  )
-  const [selectedFile, setSelectedFile] = useState(null)
-  const [uploadState, setUploadState] = useState('idle')
-  const [uploadError, setUploadError] = useState(null)
-  const [poseVectors, setPoseVectors] = useState([])
-  const [currentPose, setCurrentPose] = useState(null)
-
-  useEffect(() => {
-    uploadStateRef.current = uploadState
-  }, [uploadState])
+  const [connectionHint, setConnectionHint] = useState('Ready to connect to the WebSocket server.')
 
   function resetOutputPreview() {
     if (outputFrameUrlRef.current) {
@@ -85,14 +69,13 @@ function App() {
 
     const streamClient = createStreamClient({
       onOpen: () => {
-        setConnectionState('connecting')
-        setConnectionHint('Socket open. Waiting for server handshake before starting the session.')
+        setConnectionState('connected')
+        setConnectionHint('WebSocket connection is open.')
         addEventLogEntry('Socket open', 'Connected to the WebSocket server.')
       },
       onClose: ({ code, reason, wasManualDisconnect }) => {
         const likelyServerMissing = !wasManualDisconnect && code === 1006
 
-        pendingSessionStartRef.current = false
         setConnectionState(likelyServerMissing ? 'failed' : 'disconnected')
         setSessionState('idle')
         setActiveSessionId(null)
@@ -102,11 +85,7 @@ function App() {
         void mediaCapture.stop()
 
         if (wasManualDisconnect) {
-          setConnectionHint(
-            uploadStateRef.current === 'complete'
-              ? 'Disconnected. Your uploaded pose vectors are still available.'
-              : 'Disconnected from the WebSocket server.'
-          )
+          setConnectionHint('Disconnected from the WebSocket server.')
           addEventLogEntry('Socket closed', 'Connection closed by the client.')
           return
         }
@@ -129,24 +108,11 @@ function App() {
       },
       onMessage: (message) => {
         if (message.type === MESSAGE_TYPES.SERVER_READY) {
+          setConnectionHint('Server handshake complete. Ready to start a session.')
           addEventLogEntry(
             'Server ready',
             `Protocol v${message.protocolVersion} with formats ${message.supportedFormats.join(', ')}.`
           )
-
-          if (pendingSessionStartRef.current) {
-            const startMessage = clientRef.current?.startSession(DEFAULT_SESSION_CONFIG)
-            pendingSessionStartRef.current = false
-            setSessionState('starting')
-            setCaptureState('requesting')
-            setConnectionState('connected')
-            setConnectionHint('Upload complete. Starting a live session.')
-            addEventLogEntry('Session request', `Requested ${startMessage?.sessionId}.`)
-            return
-          }
-
-          setConnectionState('connected')
-          setConnectionHint('Server handshake complete. Ready to start a session.')
           return
         }
 
@@ -156,7 +122,7 @@ function App() {
           setConnectionHint(
             message.sessionActive
               ? `Session ${message.sessionId} is active.`
-              : 'Session stopped. Upload results remain available.'
+              : 'Session stopped. Connection remains open.'
           )
           addEventLogEntry(
             message.sessionActive ? 'Session started' : 'Session stopped',
@@ -266,78 +232,28 @@ function App() {
     return () => window.clearTimeout(id)
   }, [coachingCaption])
 
-  async function handleUploadVideo() {
-    if (!selectedFile) {
-      setUploadError('Choose a video file before uploading.')
-      return
-    }
+  function handleConnect() {
+    setConnectionState('connecting')
+    setConnectionHint('Attempting to connect to ws://localhost:8080...')
+    clientRef.current?.connect()
+  }
 
-    setUploadState('uploading')
-    setUploadError(null)
-    setPoseVectors([])
-    setCurrentPose(null)
-    setConnectionHint(`Uploading ${selectedFile.name} for pose extraction.`)
-
-    try {
-      const response = await fetch(DEFAULT_UPLOAD_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': selectedFile.type || 'application/octet-stream',
-        },
-        body: selectedFile,
-      })
-
-      const payload = await response.json()
-
-      if (!response.ok) {
-        throw new Error(payload.error || 'Upload failed.')
-      }
-
-      setPoseVectors(Array.isArray(payload.vectors) ? payload.vectors : [])
-      setCurrentPose(Array.isArray(payload.currentPose) ? payload.currentPose : null)
-      setUploadState('complete')
-      setConnectionHint('Upload complete. You can start a live session now.')
-      addEventLogEntry(
-        'Upload complete',
-        `Extracted ${Array.isArray(payload.vectors) ? payload.vectors.length : 0} pose vectors from ${selectedFile.name}.`
-      )
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : 'Unable to upload the video.'
-      setUploadState('error')
-      setUploadError(detail)
-      setConnectionHint(detail)
-      addEventLogEntry('Upload error', detail)
-    }
+  function handleDisconnect() {
+    clientRef.current?.disconnect()
   }
 
   function handleStartSession() {
-    if (uploadState !== 'complete') {
-      setUploadError('Upload and process a video before starting a session.')
-      return
-    }
-
-    if (sessionState === 'active' || sessionState === 'starting') {
-      return
-    }
-
-    if (clientRef.current?.getReadyState() === WebSocket.OPEN) {
-      try {
-        const message = clientRef.current.startSession(DEFAULT_SESSION_CONFIG)
+    try {
+      const message = clientRef.current?.startSession(DEFAULT_SESSION_CONFIG)
+      if (message) {
         setSessionState('starting')
         setCaptureState('requesting')
-        setConnectionHint('Upload complete. Starting a live session.')
         addEventLogEntry('Session request', `Requested ${message.sessionId}.`)
-      } catch (error) {
-        const detail = error instanceof Error ? error.message : 'Unable to start session.'
-        addEventLogEntry('Client error', detail)
       }
-      return
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Unable to start session.'
+      addEventLogEntry('Client error', detail)
     }
-
-    pendingSessionStartRef.current = true
-    setConnectionState('connecting')
-    setConnectionHint('Opening the WebSocket connection for a new session.')
-    clientRef.current?.connect()
   }
 
   function handleStopSession() {
@@ -349,114 +265,52 @@ function App() {
     }
   }
 
-  function handleDisconnect() {
-    pendingSessionStartRef.current = false
-    clientRef.current?.disconnect()
-  }
-
-  const canStartSession = uploadState === 'complete' && !['active', 'starting'].includes(sessionState)
-  const displayedVectors = poseVectors.slice(0, 12)
-
   return (
     <main className="app-shell">
       <section className="viewer-card">
         <div className="viewer-header">
           <div>
-            <p className="eyebrow">Upload First</p>
-            <h1>Pose Vector Pipeline</h1>
+            <p className="eyebrow">Live</p>
+            <h1>Processed Output</h1>
           </div>
 
           <div className="action-row">
             <button
               type="button"
-              onClick={handleUploadVideo}
-              disabled={!selectedFile || uploadState === 'uploading'}
+              onClick={handleConnect}
+              disabled={!['disconnected', 'failed'].includes(connectionState)}
             >
-              {uploadState === 'uploading' ? 'Uploading…' : 'Upload Video'}
+              Connect
             </button>
             <button
               type="button"
               onClick={handleStartSession}
-              disabled={!canStartSession}
+              disabled={connectionState !== 'connected' || sessionState !== 'idle'}
             >
-              Start Session
+              Start
             </button>
             <button
               type="button"
               onClick={handleStopSession}
               disabled={sessionState !== 'active'}
             >
-              Stop Session
+              Stop
             </button>
-            <button
-              type="button"
-              onClick={handleDisconnect}
-              disabled={connectionState === 'disconnected'}
-            >
+            <button type="button" onClick={handleDisconnect} disabled={connectionState === 'disconnected'}>
               Disconnect
             </button>
           </div>
         </div>
 
-        <p className={`connection-hint connection-hint--${uploadState === 'error' ? 'error' : connectionState}`}>
+        <p className={`connection-hint connection-hint--${connectionState}`}>
           {connectionHint}
         </p>
-
-        <div className="upload-panel">
-          <label className="upload-input">
-            <span>Select performance video</span>
-            <input
-              type="file"
-              accept="video/*"
-              onChange={(event) => {
-                const file = event.target.files?.[0] ?? null
-                setSelectedFile(file)
-                setUploadError(null)
-              }}
-            />
-          </label>
-          <div className="upload-meta">
-            <strong>{selectedFile?.name ?? 'No file selected'}</strong>
-            <span>
-              {uploadState === 'complete'
-                ? `${poseVectors.length} vectors extracted`
-                : uploadState === 'uploading'
-                  ? 'Processing frames at 12 fps'
-                  : 'Upload a video to generate 17-angle vectors'}
-            </span>
-          </div>
-        </div>
-
-        {uploadError ? <p className="upload-error">{uploadError}</p> : null}
-
-        <div className="results-grid">
-          <section className="results-card">
-            <p className="eyebrow">Current Pose</p>
-            <pre className="config-block">
-              {currentPose ? JSON.stringify(currentPose, null, 2) : 'No pose extracted yet.'}
-            </pre>
-          </section>
-
-          <section className="results-card">
-            <p className="eyebrow">Vector List</p>
-            <pre className="config-block">
-              {displayedVectors.length
-                ? JSON.stringify(displayedVectors, null, 2)
-                : 'Uploaded video vectors will appear here.'}
-            </pre>
-            {poseVectors.length > displayedVectors.length ? (
-              <p className="results-footnote">
-                Showing {displayedVectors.length} of {poseVectors.length} extracted vectors.
-              </p>
-            ) : null}
-          </section>
-        </div>
 
         <div className="preview-shell preview-shell--large">
           {outputFrameUrl ? (
             <img src={outputFrameUrl} alt="Processed output frame" className="preview-video" />
           ) : (
-            <div className="preview-empty">Live session output will appear here after you start a session.</div>
+            <div className="preview-empty">Processed video output will appear here.</div>
           )}
           {coachingCaption ? (
             <div className="coaching-caption" role="status" aria-live="polite">
