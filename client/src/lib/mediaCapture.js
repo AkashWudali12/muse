@@ -26,6 +26,8 @@ export function createMediaCaptureSession({
   getVideoElement,
   onVideoPacket,
   onAudioPacket,
+  /** When set and analysis is active, receives float32 mono chunks for pitch detection. */
+  onAudioAnalysisFrame,
   onStats,
   onError,
 } = {}) {
@@ -43,6 +45,7 @@ export function createMediaCaptureSession({
   let isEncodingFrame = false
   let stats = resetStats()
   let internalVideoElement = null
+  let audioAnalysisActive = false
 
   function getCaptureVideoElement() {
     const previewElement = getVideoElement?.()
@@ -184,6 +187,10 @@ export function createMediaCaptureSession({
           return
         }
 
+        if (audioAnalysisActive && onAudioAnalysisFrame) {
+          onAudioAnalysisFrame(new Float32Array(floatSamples), audioContext.sampleRate)
+        }
+
         const payload = floatToPcm16(floatSamples)
 
         onAudioPacket?.(
@@ -321,8 +328,13 @@ export function createMediaCaptureSession({
     emitStats()
   }
 
+  function setAudioAnalysisActive(active) {
+    audioAnalysisActive = Boolean(active)
+  }
+
   return {
     start,
     stop,
+    setAudioAnalysisActive,
   }
 }

@@ -54,6 +54,26 @@ function getEnv(key: string, fallback: string): string {
   return process.env[key] ?? fallback;
 }
 
+/** LLM + TTS coaching needs both keys; otherwise skip the interval entirely. */
+function coachingEnvReady(): boolean {
+  const openRouter = getEnv("OPENROUTER_API_KEY", "").trim();
+  const openAi = getEnv("OPENAI_API_KEY", "").trim();
+  return Boolean(openRouter && openAi);
+}
+
+function logCoachingDisabledOnce(): void {
+  const missing: string[] = [];
+  if (!getEnv("OPENROUTER_API_KEY", "").trim()) {
+    missing.push("OPENROUTER_API_KEY");
+  }
+  if (!getEnv("OPENAI_API_KEY", "").trim()) {
+    missing.push("OPENAI_API_KEY");
+  }
+  console.warn(
+    `[coaching] Disabled — missing ${missing.join(" and ")}. Set in server/.env to enable vision + voice coaching.`
+  );
+}
+
 async function callLLM(frameBase64: string): Promise<CoachingResponse> {
   const apiKey = getEnv("OPENROUTER_API_KEY", "");
   const model = getEnv("COACHING_MODEL", "openai/gpt-4o-mini");
@@ -185,6 +205,11 @@ async function tick(sessionId: string, send: SendFn): Promise<void> {
 
 export function startCoachingLoop(sessionId: string, send: SendFn): void {
   stopCoachingLoop();
+
+  if (!coachingEnvReady()) {
+    logCoachingDisabledOnce();
+    return;
+  }
 
   const intervalMs = Number(getEnv("COACHING_INTERVAL_MS", "10000"));
   console.log(`Coaching loop started (every ${intervalMs}ms).`);
