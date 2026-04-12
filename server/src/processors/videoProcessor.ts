@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import * as tf from "@tensorflow/tfjs-node";
 import * as poseDetection from "@tensorflow-models/pose-detection";
 import sharp from "sharp";
@@ -62,13 +62,11 @@ async function getDetector(): Promise<poseDetection.PoseDetector> {
     );
   }
 
-  const modelUrl = pathToFileURL(MOVENET_MODEL_JSON).href;
-
   detector = await poseDetection.createDetector(
     poseDetection.SupportedModels.MoveNet,
     {
       modelType: poseDetection.movenet.modelType.SINGLEPOSE_LIGHTNING,
-      modelUrl,
+      modelUrl: tf.io.fileSystem(MOVENET_MODEL_JSON),
     }
   );
   detectorReady = true;
