@@ -1,6 +1,9 @@
 import "./tfjsNodeUtilPolyfill.js";
 import "./env.js";
 import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import {
   DEFAULT_SESSION_CONFIG,
@@ -14,40 +17,37 @@ import {
 } from "./protocol.js";
 import { startCoachingLoop, stopCoachingLoop } from "./processors/coachingProcessor.js";
 import { processAudioChunk } from "./processors/audioProcessor.js";
-import { extractPoseVectorsFromVideo, processVideoFrame } from "./processors/videoProcessor.js";
+import { processVideoFrame } from "./processors/videoProcessor.js";
 
 const port = Number(process.env.PORT ?? 8080);
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const groundTruthPath = join(repoRoot, "groundtruth.json");
+
+type GroundTruthPayload = {
+  sourceVideo: string;
+  vectors: Array<Array<number | null>>;
+  currentPose: Array<number | null> | null;
+};
+
+async function readGroundTruth(): Promise<GroundTruthPayload> {
+  const raw = await readFile(groundTruthPath, "utf8");
+  return JSON.parse(raw) as GroundTruthPayload;
+}
+
 const httpServer = createServer(async (req, res) => {
   if (req.method === "OPTIONS") {
     res.writeHead(204, {
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Headers": "Content-Type",
-      "Access-Control-Allow-Methods": "POST, OPTIONS",
+      "Access-Control-Allow-Methods": "GET, OPTIONS",
     });
     res.end();
     return;
   }
 
-  if (req.method === "POST" && req.url === "/api/upload-video") {
+  if (req.method === "GET" && req.url?.startsWith("/api/ground-truth")) {
     try {
-      const chunks: Buffer[] = [];
-
-      for await (const chunk of req) {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-      }
-
-      const videoBuffer = Buffer.concat(chunks);
-
-      if (!videoBuffer.byteLength) {
-        res.writeHead(400, {
-          "Access-Control-Allow-Origin": "*",
-          "Content-Type": "application/json",
-        });
-        res.end(JSON.stringify({ error: "Upload body is empty." }));
-        return;
-      }
-
-      const result = await extractPoseVectorsFromVideo(videoBuffer);
+      const result = await readGroundTruth();
 
       res.writeHead(200, {
         "Access-Control-Allow-Origin": "*",
@@ -56,7 +56,7 @@ const httpServer = createServer(async (req, res) => {
       res.end(JSON.stringify(result));
       return;
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unable to process uploaded video.";
+      const message = error instanceof Error ? error.message : "Unable to load ground truth data.";
 
       res.writeHead(500, {
         "Access-Control-Allow-Origin": "*",

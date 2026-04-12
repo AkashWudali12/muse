@@ -9,16 +9,21 @@ import { createCoachingAudioQueue } from './lib/coachingAudioQueue.js'
 import { createMediaCaptureSession } from './lib/mediaCapture.js'
 import { createStreamClient, DEFAULT_SERVER_URL } from './lib/streamClient.js'
 
-const DEFAULT_UPLOAD_URL = `${DEFAULT_SERVER_URL.replace(/^ws/, 'http')}/api/upload-video`
+const SONG_OPTIONS = [
+  { id: 'ttls', label: 'Twinkle Twinkle Little Star' },
+  { id: 'ode-to-joy', label: 'Ode to Joy' },
+  { id: 'mary-had-a-little-lamb', label: 'Mary Had a Little Lamb' },
+]
+
+const DEFAULT_GROUND_TRUTH_URL = `${DEFAULT_SERVER_URL.replace(/^ws/, 'http')}/api/ground-truth`
 
 function App() {
   const clientRef = useRef(null)
   const mediaCaptureRef = useRef(null)
   const previewVideoRef = useRef(null)
   const outputFrameUrlRef = useRef(null)
-  const uploadInputRef = useRef(null)
   const pendingSessionStartRef = useRef(false)
-  const uploadStateRef = useRef('idle')
+  const selectionStateRef = useRef('idle')
   const restartRequestedRef = useRef(false)
 
   const [connectionState, setConnectionState] = useState('disconnected')
@@ -29,17 +34,17 @@ function App() {
   const [coachingCaption, setCoachingCaption] = useState(null)
   const [, setEventLog] = useState([])
   const [connectionHint, setConnectionHint] = useState(
-    'Upload a performance video to extract pose vectors before starting a live session.'
+    'Select a song to load the ground-truth pose vectors before starting a live session.'
   )
-  const [selectedFile, setSelectedFile] = useState(null)
-  const [uploadState, setUploadState] = useState('idle')
-  const [uploadError, setUploadError] = useState(null)
+  const [selectedSongId, setSelectedSongId] = useState('')
+  const [selectionState, setSelectionState] = useState('idle')
+  const [selectionError, setSelectionError] = useState(null)
   const [poseVectors, setPoseVectors] = useState([])
   const [currentPose, setCurrentPose] = useState(null)
 
   useEffect(() => {
-    uploadStateRef.current = uploadState
-  }, [uploadState])
+    selectionStateRef.current = selectionState
+  }, [selectionState])
 
   function resetOutputPreview() {
     if (outputFrameUrlRef.current) {
@@ -106,14 +111,14 @@ function App() {
         if (wasManualDisconnect) {
           if (restartRequestedRef.current) {
             restartRequestedRef.current = false
-            setConnectionHint('Session reset. Upload a new performance video to continue.')
-            addEventLogEntry('Session reset', 'Connection closed and uploaded pose vectors were cleared.')
+            setConnectionHint('Session reset. Select a song to load ground-truth pose vectors again.')
+            addEventLogEntry('Session reset', 'Connection closed and ground-truth vectors were cleared.')
             return
           }
 
           setConnectionHint(
-            uploadStateRef.current === 'complete'
-              ? 'Disconnected. Your uploaded pose vectors are still available.'
+            selectionStateRef.current === 'complete'
+              ? 'Disconnected. The selected ground-truth vectors are still available.'
               : 'Disconnected from the WebSocket server.'
           )
           addEventLogEntry('Socket closed', 'Connection closed by the client.')
@@ -149,7 +154,7 @@ function App() {
             setSessionState('starting')
             setCaptureState('requesting')
             setConnectionState('connected')
-            setConnectionHint('Upload complete. Starting a live session.')
+            setConnectionHint('Song loaded. Starting a live session.')
             addEventLogEntry('Session request', `Requested ${startMessage?.sessionId}.`)
             return
           }
@@ -165,7 +170,7 @@ function App() {
           setConnectionHint(
             message.sessionActive
               ? `Session ${message.sessionId} is active.`
-              : 'Session stopped. Upload results remain available.'
+              : 'Session stopped. Ground-truth vectors remain available.'
           )
           addEventLogEntry(
             message.sessionActive ? 'Session started' : 'Session stopped',
@@ -275,53 +280,50 @@ function App() {
     return () => window.clearTimeout(id)
   }, [coachingCaption])
 
-  async function handleUploadVideo() {
-    if (!selectedFile) {
-      setUploadError('Choose a video file before uploading.')
+  async function handleSongSelection(songId) {
+    setSelectedSongId(songId)
+    setSelectionError(null)
+    setPoseVectors([])
+    setCurrentPose(null)
+
+    if (!songId) {
+      setSelectionState('idle')
+      setConnectionHint('Select a song to load the ground-truth pose vectors before starting a live session.')
       return
     }
 
-    setUploadState('uploading')
-    setUploadError(null)
-    setPoseVectors([])
-    setCurrentPose(null)
-    setConnectionHint(`Uploading ${selectedFile.name} for pose extraction.`)
+    setSelectionState('loading')
+    const selectedSong = SONG_OPTIONS.find((song) => song.id === songId)
+    setConnectionHint(`Loading ground-truth vectors for ${selectedSong?.label ?? 'the selected song'}.`)
 
     try {
-      const response = await fetch(DEFAULT_UPLOAD_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': selectedFile.type || 'application/octet-stream',
-        },
-        body: selectedFile,
-      })
-
+      const response = await fetch(`${DEFAULT_GROUND_TRUTH_URL}?song=${encodeURIComponent(songId)}`)
       const payload = await response.json()
 
       if (!response.ok) {
-        throw new Error(payload.error || 'Upload failed.')
+        throw new Error(payload.error || 'Unable to load ground truth.')
       }
 
       setPoseVectors(Array.isArray(payload.vectors) ? payload.vectors : [])
       setCurrentPose(Array.isArray(payload.currentPose) ? payload.currentPose : null)
-      setUploadState('complete')
-      setConnectionHint('Upload complete. You can start a live session now.')
+      setSelectionState('complete')
+      setConnectionHint(`${selectedSong?.label ?? 'Song'} loaded. You can start a live session now.`)
       addEventLogEntry(
-        'Upload complete',
-        `Extracted ${Array.isArray(payload.vectors) ? payload.vectors.length : 0} pose vectors from ${selectedFile.name}.`
+        'Song loaded',
+        `Loaded ${Array.isArray(payload.vectors) ? payload.vectors.length : 0} ground-truth vectors for ${selectedSong?.label ?? songId}.`
       )
     } catch (error) {
-      const detail = error instanceof Error ? error.message : 'Unable to upload the video.'
-      setUploadState('error')
-      setUploadError(detail)
+      const detail = error instanceof Error ? error.message : 'Unable to load the selected song.'
+      setSelectionState('error')
+      setSelectionError(detail)
       setConnectionHint(detail)
-      addEventLogEntry('Upload error', detail)
+      addEventLogEntry('Song load error', detail)
     }
   }
 
   function handleStartSession() {
-    if (uploadState !== 'complete') {
-      setUploadError('Upload and process a video before starting a session.')
+    if (selectionState !== 'complete') {
+      setSelectionError('Select a song and load its ground-truth vectors before starting a session.')
       return
     }
 
@@ -334,7 +336,7 @@ function App() {
         const message = clientRef.current.startSession(DEFAULT_SESSION_CONFIG)
         setSessionState('starting')
         setCaptureState('requesting')
-        setConnectionHint('Upload complete. Starting a live session.')
+        setConnectionHint('Song loaded. Starting a live session.')
         addEventLogEntry('Session request', `Requested ${message.sessionId}.`)
       } catch (error) {
         const detail = error instanceof Error ? error.message : 'Unable to start session.'
@@ -361,12 +363,9 @@ function App() {
   function handleRestartSession() {
     restartRequestedRef.current = true
     pendingSessionStartRef.current = false
-    if (uploadInputRef.current) {
-      uploadInputRef.current.value = ''
-    }
-    setSelectedFile(null)
-    setUploadState('idle')
-    setUploadError(null)
+    setSelectedSongId('')
+    setSelectionState('idle')
+    setSelectionError(null)
     setPoseVectors([])
     setCurrentPose(null)
     setSessionState('idle')
@@ -374,11 +373,11 @@ function App() {
     setCaptureState('idle')
     resetOutputPreview()
     setCoachingCaption(null)
-    setConnectionHint('Resetting the current session and clearing uploaded pose data.')
+    setConnectionHint('Resetting the current session and clearing ground-truth pose data.')
     clientRef.current?.disconnect()
   }
 
-  const canStartSession = uploadState === 'complete' && !['active', 'starting'].includes(sessionState)
+  const canStartSession = selectionState === 'complete' && !['active', 'starting'].includes(sessionState)
   const displayedVectors = poseVectors.slice(0, 12)
 
   return (
@@ -386,18 +385,11 @@ function App() {
       <section className="viewer-card">
         <div className="viewer-header">
           <div>
-            <p className="eyebrow">Upload First</p>
+            <p className="eyebrow">Select First</p>
             <h1>Pose Vector Pipeline</h1>
           </div>
 
           <div className="action-row">
-            <button
-              type="button"
-              onClick={handleUploadVideo}
-              disabled={!selectedFile || uploadState === 'uploading'}
-            >
-              {uploadState === 'uploading' ? 'Uploading…' : 'Upload Video'}
-            </button>
             <button
               type="button"
               onClick={handleStartSession}
@@ -421,44 +413,48 @@ function App() {
           </div>
         </div>
 
-        <p className={`connection-hint connection-hint--${uploadState === 'error' ? 'error' : connectionState}`}>
+        <p className={`connection-hint connection-hint--${selectionState === 'error' ? 'error' : connectionState}`}>
           {connectionHint}
         </p>
 
         <div className="upload-panel">
           <label className="upload-input">
-            <span>Select performance video</span>
-            <input
-              ref={uploadInputRef}
-              type="file"
-              accept="video/*"
+            <span>Select a song</span>
+            <select
+              value={selectedSongId}
               onChange={(event) => {
-                const file = event.target.files?.[0] ?? null
-                setSelectedFile(file)
-                setUploadError(null)
-                setUploadState('idle')
+                void handleSongSelection(event.target.value)
               }}
-            />
+            >
+              <option value="">Choose a song</option>
+              {SONG_OPTIONS.map((song) => (
+                <option key={song.id} value={song.id}>
+                  {song.label}
+                </option>
+              ))}
+            </select>
           </label>
           <div className="upload-meta">
-            <strong>{selectedFile?.name ?? 'No file selected'}</strong>
+            <strong>
+              {SONG_OPTIONS.find((song) => song.id === selectedSongId)?.label ?? 'No song selected'}
+            </strong>
             <span>
-              {uploadState === 'complete'
-                ? `${poseVectors.length} vectors extracted`
-                : uploadState === 'uploading'
-                  ? 'Processing frames at 12 fps'
-                  : 'Upload a video to generate 17-angle vectors'}
+              {selectionState === 'complete'
+                ? `${poseVectors.length} vectors loaded from groundtruth.json`
+                : selectionState === 'loading'
+                  ? 'Loading ground-truth vectors'
+                  : 'Select a song to load the reference pose sequence'}
             </span>
           </div>
         </div>
 
-        {uploadError ? <p className="upload-error">{uploadError}</p> : null}
+        {selectionError ? <p className="upload-error">{selectionError}</p> : null}
 
         <div className="results-grid">
           <section className="results-card">
             <p className="eyebrow">Current Pose</p>
             <pre className="config-block">
-              {currentPose ? JSON.stringify(currentPose, null, 2) : 'No pose extracted yet.'}
+              {currentPose ? JSON.stringify(currentPose, null, 2) : 'No pose loaded yet.'}
             </pre>
           </section>
 
@@ -467,11 +463,11 @@ function App() {
             <pre className="config-block">
               {displayedVectors.length
                 ? JSON.stringify(displayedVectors, null, 2)
-                : 'Uploaded video vectors will appear here.'}
+                : 'Ground-truth vectors will appear here after song selection.'}
             </pre>
             {poseVectors.length > displayedVectors.length ? (
               <p className="results-footnote">
-                Showing {displayedVectors.length} of {poseVectors.length} extracted vectors.
+                Showing {displayedVectors.length} of {poseVectors.length} loaded vectors.
               </p>
             ) : null}
           </section>

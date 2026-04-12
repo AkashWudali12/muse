@@ -310,3 +310,10 @@ export async function extractPoseVectorsFromVideo(
     await rm(workingDir, { recursive: true, force: true });
   }
 }
+
+export async function extractPoseVectorsFromVideoFile(
+  videoPath: string
+): Promise<UploadedVideoPoseResult> {
+  const videoBuffer = await readFile(videoPath);
+  return extractPoseVectorsFromVideo(videoBuffer);
+}
