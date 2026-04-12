@@ -1,3 +1,4 @@
+import "./tfjsNodeUtilPolyfill.js";
 import "./env.js";
 import { WebSocketServer } from "ws";
 import {
